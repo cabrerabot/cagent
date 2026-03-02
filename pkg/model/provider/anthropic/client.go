@@ -115,9 +115,15 @@ func NewClient(ctx context.Context, cfg *latest.ModelConfig, env environment.Pro
 		return nil, errors.New("model configuration is required")
 	}
 
+	// Allow custom providers that use the Anthropic API (api_type: anthropic in providers config)
+	// by checking ProviderOpts["api_type"] as well as the provider name itself.
 	if cfg.Provider != "anthropic" {
-		slog.Error("Anthropic client creation failed", "error", "model type must be 'anthropic'", "actual_type", cfg.Provider)
-		return nil, errors.New("model type must be 'anthropic'")
+		apiType, _ := cfg.ProviderOpts["api_type"].(string)
+		if apiType != "anthropic" {
+			slog.Error("Anthropic client creation failed", "error", "model type must be 'anthropic'", "actual_type", cfg.Provider)
+			return nil, errors.New("model type must be 'anthropic'")
+		}
+		slog.Debug("Custom provider using Anthropic-compatible API", "provider", cfg.Provider, "api_type", apiType)
 	}
 
 	if env == nil {
@@ -141,12 +147,17 @@ func NewClient(ctx context.Context, cfg *latest.ModelConfig, env environment.Pro
 	}
 
 	if gateway := globalOptions.Gateway(); gateway == "" {
-		authToken, _ := env.Get(ctx, "ANTHROPIC_API_KEY")
+		// Use cfg.TokenKey if set (e.g. for custom providers like MiniMax), otherwise fall back to ANTHROPIC_API_KEY
+		tokenEnvVar := cfg.TokenKey
+		if tokenEnvVar == "" {
+			tokenEnvVar = "ANTHROPIC_API_KEY"
+		}
+		authToken, _ := env.Get(ctx, tokenEnvVar)
 		if authToken == "" {
-			return nil, errors.New("ANTHROPIC_API_KEY environment variable is required")
+			return nil, fmt.Errorf("%s environment variable is required", tokenEnvVar)
 		}
 
-		slog.Debug("Anthropic API key found, creating client")
+		slog.Debug("Anthropic API key found, creating client", "token_env_var", tokenEnvVar)
 		requestOptions := []option.RequestOption{
 			option.WithAPIKey(authToken),
 			option.WithHTTPClient(httpclient.NewHTTPClient()),
